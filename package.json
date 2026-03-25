@@ -1,0 +1,40 @@
+{
+  "name": "playwright-automation-framework",
+  "version": "1.0.0",
+  "description": "Playwright framework for UI and API automation testing",
+  "main": "index.js",
+  "scripts": {
+    "test": "playwright test",
+    "test:api": "playwright test tests/api",
+    "test:csv": "node scripts/run-api-suite.mjs",
+    "test:excel": "node scripts/run-api-suite.mjs",
+    "test:flow": "playwright test tests/api/chained-api-flow.spec.ts",
+    "test:dummy": "playwright test tests/api/dummy-bulk-api.spec.ts",
+    "test:ui": "playwright test tests/ui",
+    "test:headed": "playwright test --headed",
+    "test:debug": "playwright test --debug",
+    "report:api-dashboard:pdf": "node scripts/export-api-dashboard-pdf.mjs",
+    "report:api-dashboard": "node scripts/serve-api-dashboard.mjs",
+    "report": "playwright show-report",
+    "install:browsers": "playwright install"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.40.0",
+    "@types/node": "^20.0.0",
+    "csv-parse": "^5.5.0"
+  },
+  "keywords": [
+    "playwright",
+    "automation",
+    "testing",
+    "ui",
+    "api"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "pdf-parse": "^2.4.5",
+    "pdfkit": "^0.18.0",
+    "xlsx": "^0.18.5"
+  }
+}
