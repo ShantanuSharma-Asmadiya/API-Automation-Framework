@@ -19,24 +19,28 @@ export interface ApiTestCase {
 }
 
 interface RawApiTestRecord {
-  name?: string;
-  method?: string;
-  url?: string;
-  headers?: string;
-  body?: string;
-  expectedStatus?: string;
-  expectedHttpStatus?: string;
-  expectedBusinessStatus?: string;
-  responseStatusPath?: string;
-  expectedResponse?: string;
-  enabled?: string;
-  tags?: string;
+  name?: unknown;
+  method?: unknown;
+  url?: unknown;
+  headers?: unknown;
+  body?: unknown;
+  expectedStatus?: unknown;
+  expectedHttpStatus?: unknown;
+  expectedBusinessStatus?: unknown;
+  responseStatusPath?: unknown;
+  expectedResponse?: unknown;
+  enabled?: unknown;
+  tags?: unknown;
 }
 
 const DEFAULT_RESPONSE_STATUS_PATH = 'status';
 const SUPPORTED_EXTENSIONS = new Set(['.csv', '.xlsx', '.xls']);
 
 export function loadApiTestCases(dataFilePath: string): ApiTestCase[] {
+  return loadAllApiTestCases(dataFilePath).filter((testCase) => testCase.enabled);
+}
+
+export function loadAllApiTestCases(dataFilePath: string): ApiTestCase[] {
   const resolvedPath = path.resolve(dataFilePath);
   const extension = path.extname(resolvedPath).toLowerCase();
 
@@ -49,8 +53,7 @@ export function loadApiTestCases(dataFilePath: string): ApiTestCase[] {
     : loadExcelRecords(resolvedPath);
 
   return rawRecords
-    .map((record, index) => normalizeRecord(record, index + 2))
-    .filter((testCase) => testCase.enabled);
+    .map((record, index) => normalizeRecord(record, index + 2));
 }
 
 function loadCsvRecords(csvPath: string): RawApiTestRecord[] {
@@ -111,8 +114,8 @@ function normalizeRecord(record: RawApiTestRecord, sourceRowNumber: number): Api
   };
 }
 
-function requiredField(value: string | undefined, fieldName: string, sourceRowNumber: number): string {
-  const normalized = value?.trim();
+function requiredField(value: unknown, fieldName: string, sourceRowNumber: number): string {
+  const normalized = normalizeText(value);
   if (!normalized) {
     throw new Error(`Missing required field "${fieldName}" at row ${sourceRowNumber}.`);
   }
@@ -121,12 +124,12 @@ function requiredField(value: string | undefined, fieldName: string, sourceRowNu
 }
 
 function parseJsonValue<T = unknown>(
-  value: string | undefined,
+  value: unknown,
   fallback: T,
   fieldName: string,
   sourceRowNumber: number,
 ): T {
-  const normalized = value?.trim();
+  const normalized = normalizeText(value);
   if (!normalized) {
     return fallback;
   }
@@ -139,22 +142,32 @@ function parseJsonValue<T = unknown>(
   }
 }
 
-function parseOptionalNumber(value: string | undefined): number | undefined {
-  if (!value?.trim()) {
+function parseOptionalNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+
+  const normalized = normalizeText(value);
+  if (!normalized) {
     return undefined;
   }
 
-  const parsed = Number(value);
+  const parsed = Number(normalized);
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function parseOptionalScalar(value: string | undefined): string | number | undefined {
-  if (!value?.trim()) {
+function parseOptionalScalar(value: unknown): string | number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+
+  const normalized = normalizeText(value);
+  if (!normalized) {
     return undefined;
   }
 
-  const parsedNumber = Number(value);
-  return Number.isFinite(parsedNumber) ? parsedNumber : value.trim();
+  const parsedNumber = Number(normalized);
+  return Number.isFinite(parsedNumber) ? parsedNumber : normalized;
 }
 
 function inferHttpStatusFromLegacyValue(value: string | number | undefined): number {
@@ -177,22 +190,35 @@ function inferBusinessStatusFromLegacyValue(value: string | number | undefined):
   return value;
 }
 
-function parseEnabledFlag(value: string | undefined): boolean {
-  if (!value?.trim()) {
+function parseEnabledFlag(value: unknown): boolean {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  const normalized = normalizeText(value);
+  if (!normalized) {
     return true;
   }
 
-  const normalized = value.trim().toLowerCase();
-  return !['false', 'no', 'n', '0', 'disabled'].includes(normalized);
+  return !['false', 'no', 'n', '0', 'disabled'].includes(normalized.toLowerCase());
 }
 
-function parseTags(value: string | undefined): string[] {
-  if (!value?.trim()) {
+function parseTags(value: unknown): string[] {
+  const normalized = normalizeText(value);
+  if (!normalized) {
     return [];
   }
 
-  return value
+  return normalized
     .split(',')
     .map((entry) => entry.trim())
     .filter(Boolean);
+}
+
+function normalizeText(value: unknown): string {
+  if (value === null || value === undefined) {
+    return '';
+  }
+
+  return String(value).trim();
 }

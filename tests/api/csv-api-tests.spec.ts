@@ -1,10 +1,11 @@
 import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import { loadApiTestCases, type ApiTestCase } from '../../utils/ApiTestDataLoader';
+import { loadAllApiTestCases, loadApiTestCases, type ApiTestCase } from '../../utils/ApiTestDataLoader';
 import {
   writeApiDashboard,
   type ApiExecutionResult,
+  type BlockedApiTestCase,
 } from '../../utils/ApiDashboardReporter';
 
 function objectSubset(expected: any, actual: any): boolean {
@@ -27,8 +28,18 @@ test.describe('CSV-Driven API Tests', () => {
   const dataFilePath = process.env.API_TEST_DATA_FILE
     ? path.resolve(process.env.API_TEST_DATA_FILE)
     : path.join(__dirname, '../../api-tests.csv');
+  const allTestCases = loadAllApiTestCases(dataFilePath);
   const testCases = loadApiTestCases(dataFilePath);
+  const blockedCases = buildBlockedResults(allTestCases);
   const rawResultsDirectory = path.join(__dirname, '../../api-test-results/raw');
+  const noEnabledRowsMessage =
+    `No enabled API rows were found in ${path.basename(dataFilePath)}. Set one or more rows to enabled=true before running the bulk suite.`;
+
+  if (testCases.length === 0) {
+    test('CSV data has at least one enabled API row', async () => {
+      throw new Error(noEnabledRowsMessage);
+    });
+  }
 
   for (const testCase of testCases) {
     test(testCase.name, async ({ request }) => {
@@ -94,15 +105,97 @@ test.describe('CSV-Driven API Tests', () => {
   }
 
   test.afterAll(async () => {
+    if (testCases.length === 0) {
+      writeApiDashboard({
+        generatedAt: new Date().toISOString(),
+        sourceFile: path.basename(dataFilePath),
+        total: 1,
+        totalRows: allTestCases.length,
+        enabled: testCases.length,
+        blocked: blockedCases.length,
+        passed: 0,
+        failed: 1,
+        results: [
+          {
+            testCase: {
+              name: 'Framework Precheck - Enabled API Rows',
+              method: 'N/A',
+              url: dataFilePath,
+              headers: {},
+              body: null,
+              expectedHttpStatus: 0,
+              expectedResponse: null,
+              enabled: true,
+              tags: ['framework', 'precheck', 'configuration'],
+              sourceRowNumber: 0,
+            },
+            passed: false,
+            durationMs: 0,
+            failureReason: noEnabledRowsMessage,
+            responseBody: {
+              issue: 'configuration',
+              detail: 'CSV/Excel file contains zero enabled API rows.',
+            },
+            runAt: new Date().toISOString(),
+          },
+        ],
+        blockedResults: blockedCases,
+      }, path.join(__dirname, '../../api-test-results/dashboard'));
+      return;
+    }
+
     const executionResults = readExecutionResults(rawResultsDirectory, testCases);
+
+    if (executionResults.length === 0) {
+      writeApiDashboard({
+        generatedAt: new Date().toISOString(),
+        sourceFile: path.basename(dataFilePath),
+        total: 1,
+        totalRows: allTestCases.length,
+        enabled: testCases.length,
+        blocked: blockedCases.length,
+        passed: 0,
+        failed: 1,
+        results: [
+          {
+            testCase: {
+              name: 'Framework Precheck - Execution Results',
+              method: 'N/A',
+              url: dataFilePath,
+              headers: {},
+              body: null,
+              expectedHttpStatus: 0,
+              expectedResponse: null,
+              enabled: true,
+              tags: ['framework', 'precheck', 'execution'],
+              sourceRowNumber: 0,
+            },
+            passed: false,
+            durationMs: 0,
+            failureReason: 'No execution results were captured for the enabled rows.',
+            responseBody: {
+              issue: 'execution',
+              detail: 'Playwright did not persist any per-test results for this run.',
+            },
+            runAt: new Date().toISOString(),
+          },
+        ],
+        blockedResults: blockedCases,
+      }, path.join(__dirname, '../../api-test-results/dashboard'));
+      return;
+    }
 
     writeApiDashboard({
       generatedAt: new Date().toISOString(),
       sourceFile: path.basename(dataFilePath),
       total: executionResults.length,
+      totalRows: allTestCases.length,
+      enabled: testCases.length,
+      blocked: blockedCases.length,
       passed: executionResults.filter((result) => result.passed).length,
       failed: executionResults.filter((result) => !result.passed).length,
       results: executionResults.sort((left, right) => left.testCase.name.localeCompare(right.testCase.name)),
+      blockedResults: blockedCases,
     }, path.join(__dirname, '../../api-test-results/dashboard'));
   });
 });
@@ -179,6 +272,29 @@ function readExecutionResults(outputDirectory: string, testCases: ApiTestCase[])
       return JSON.parse(fs.readFileSync(resultPath, 'utf-8')) as ApiExecutionResult;
     })
     .filter((result): result is ApiExecutionResult => Boolean(result));
+}
+
+function buildBlockedResults(testCases: ApiTestCase[]): BlockedApiTestCase[] {
+  return testCases
+    .filter((testCase) => !testCase.enabled)
+    .map((testCase) => ({
+      testCase,
+      reason: buildBlockedReason(testCase),
+    }))
+    .sort((left, right) => left.testCase.name.localeCompare(right.testCase.name));
+}
+
+function buildBlockedReason(testCase: ApiTestCase): string {
+  const headerText = JSON.stringify(testCase.headers);
+  const bodyText = JSON.stringify(testCase.body);
+  const combinedText = `${testCase.url} ${headerText} ${bodyText}`;
+  const hasPlaceholders = /<[^>]+>/.test(combinedText);
+
+  if (hasPlaceholders) {
+    return 'Blocked because enabled=false and the row still contains placeholder auth, token, or ID values.';
+  }
+
+  return 'Blocked because enabled=false in the source sheet.';
 }
 
 function slugify(value: string): string {

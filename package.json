@@ -6,8 +6,8 @@
   "scripts": {
     "test": "playwright test",
     "test:api": "playwright test tests/api",
-    "test:csv": "node scripts/run-api-suite.mjs",
-    "test:excel": "node scripts/run-api-suite.mjs",
+    "test:csv": "node scripts/run-api-suite.mjs api-tests.csv",
+    "test:excel": "node scripts/run-api-suite.mjs api-tests.xlsx",
     "test:flow": "playwright test tests/api/chained-api-flow.spec.ts",
     "test:dummy": "playwright test tests/api/dummy-bulk-api.spec.ts",
     "test:ui": "playwright test tests/ui",

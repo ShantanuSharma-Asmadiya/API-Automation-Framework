@@ -13,6 +13,7 @@ if (!fs.existsSync(summaryPath)) {
 
 const summary = JSON.parse(fs.readFileSync(summaryPath, 'utf-8'));
 const results = Array.isArray(summary.results) ? summary.results : [];
+const blockedResults = Array.isArray(summary.blockedResults) ? summary.blockedResults : [];
 
 const PAGE_MARGIN = 42;
 const CONTENT_WIDTH = 511;
@@ -30,27 +31,40 @@ const COLORS = {
   link: '#f5824a',
 };
 
-const doc = new PDFDocument({
-  size: 'A4',
-  margin: PAGE_MARGIN,
-  bufferPages: true,
-  info: {
-    Title: 'API Automation Report',
-    Author: 'Codex API Automation',
-    Subject: 'Bulk API Automation Execution Summary',
-  },
-});
+await generatePdfReport();
 
-doc.pipe(fs.createWriteStream(outputPath));
+async function generatePdfReport() {
+  const doc = new PDFDocument({
+    size: 'A4',
+    margin: PAGE_MARGIN,
+    bufferPages: true,
+    info: {
+      Title: 'API Automation Report',
+      Author: 'Codex API Automation',
+      Subject: 'Bulk API Automation Execution Summary',
+    },
+  });
 
-drawCoverPage(doc, summary);
-drawSummaryPage(doc, summary);
-drawExecutionMatrix(doc, results);
-drawAppendix(doc, results);
+  const writeStream = fs.createWriteStream(outputPath);
+  const completion = new Promise((resolve, reject) => {
+    writeStream.on('finish', resolve);
+    writeStream.on('error', reject);
+    doc.on('error', reject);
+  });
 
-doc.end();
+  doc.pipe(writeStream);
 
-console.log(`API PDF report generated at ${outputPath}`);
+  drawCoverPage(doc, summary);
+  drawSummaryPage(doc, summary);
+  drawExecutionMatrix(doc, results);
+  drawBlockedMatrix(doc, blockedResults);
+  drawAppendix(doc, results);
+
+  doc.end();
+  await completion;
+
+  console.log(`API PDF report generated at ${outputPath}`);
+}
 
 function drawCoverPage(pdf, summaryData) {
   pdf.rect(0, 0, pdf.page.width, pdf.page.height).fill('#fbf8f0');
@@ -77,10 +91,13 @@ function drawCoverPage(pdf, summaryData) {
 
   drawKeyValue(pdf, 'Source File', summaryData.sourceFile, 62, 178, 120, 320);
   drawKeyValue(pdf, 'Generated At', `${formatIst(summaryData.generatedAt)} IST`, 62, 206, 120, 320);
-  drawKeyValue(pdf, 'Executed Tests', String(summaryData.total), 62, 234, 120, 120);
+  drawKeyValue(pdf, 'Total APIs', String(summaryData.totalRows ?? summaryData.total), 62, 234, 120, 120);
+  drawKeyValue(pdf, 'Enabled APIs', String(summaryData.enabled ?? summaryData.total), 250, 234, 120, 120);
+  drawKeyValue(pdf, 'Blocked APIs', String(summaryData.blocked ?? 0), 404, 234, 90, 60);
 
-  const passRate = summaryData.total
-    ? Math.round((summaryData.passed / summaryData.total) * 100)
+  const totalApiCount = summaryData.totalRows ?? summaryData.total;
+  const passRate = totalApiCount
+    ? Math.round((summaryData.passed / totalApiCount) * 100)
     : 0;
 
   pdf
@@ -100,7 +117,7 @@ function drawCoverPage(pdf, summaryData) {
     .text(`${passRate}%`, 420, 210, { width: 76, align: 'center' });
 
   pdf
-    .roundedRect(PAGE_MARGIN, 308, CONTENT_WIDTH, 96, 14)
+    .roundedRect(PAGE_MARGIN, 308, CONTENT_WIDTH, 110, 14)
     .fillAndStroke(COLORS.panel, COLORS.border);
 
   pdf
@@ -110,8 +127,9 @@ function drawCoverPage(pdf, summaryData) {
     .text('Included In This Report', 62, 328);
 
   const bullets = [
-    'Executive summary with totals, pass rate, and generation metadata',
+    'Executive summary with total APIs, enabled APIs, blocked APIs, and execution metadata',
     'Compact execution matrix with direct links to detailed evidence pages',
+    'Blocked row matrix with reasons whenever rows are skipped from execution',
     'Appendix pages for request headers, payload, response body, and failure notes',
   ];
 
@@ -119,8 +137,8 @@ function drawCoverPage(pdf, summaryData) {
     pdf
       .fillColor(COLORS.muted)
       .font('Helvetica')
-      .fontSize(10)
-      .text(`• ${line}`, 64, 352 + (index * 18), { width: 470 });
+      .fontSize(9)
+      .text(`- ${line}`, 64, 350 + (index * 18), { width: 454 });
   });
 }
 
@@ -129,39 +147,37 @@ function drawSummaryPage(pdf, summaryData) {
   drawSectionTitle(pdf, 'Executive Summary', 'High-level suite metrics and reporting metadata');
 
   const cards = [
-    { label: 'Total', value: summaryData.total, color: COLORS.text, fill: '#f7f1e7' },
+    { label: 'Total APIs', value: summaryData.totalRows ?? summaryData.total, color: COLORS.text, fill: '#f7f1e7' },
+    { label: 'Enabled', value: summaryData.enabled ?? summaryData.total, color: COLORS.brand, fill: '#f1f5ed' },
+    { label: 'Blocked', value: summaryData.blocked ?? 0, color: COLORS.fail, fill: '#f9f1eb' },
     { label: 'Passed', value: summaryData.passed, color: COLORS.pass, fill: '#edf8f1' },
     { label: 'Failed', value: summaryData.failed, color: COLORS.fail, fill: '#fff1ef' },
-    {
-      label: 'Pass Rate',
-      value: `${summaryData.total ? Math.round((summaryData.passed / summaryData.total) * 100) : 0}%`,
-      color: COLORS.brand,
-      fill: '#fff4e8',
-    },
   ];
 
   cards.forEach((card, index) => {
-    const x = PAGE_MARGIN + (index * 128);
+    const x = PAGE_MARGIN + ((index % 3) * 168);
+    const y = 108 + (Math.floor(index / 3) * 86);
     pdf
-      .roundedRect(x, 108, 114, 68, 12)
+      .roundedRect(x, y, 154, 68, 12)
       .fillAndStroke(card.fill, COLORS.border);
 
     pdf
       .fillColor(COLORS.muted)
       .font('Helvetica-Bold')
       .fontSize(8)
-      .text(card.label.toUpperCase(), x + 12, 122, { width: 90 });
+      .text(card.label.toUpperCase(), x + 12, y + 14, { width: 130 });
 
     pdf
       .fillColor(card.color)
       .font('Helvetica-Bold')
       .fontSize(20)
-      .text(String(card.value), x + 12, 142, { width: 90 });
+      .text(String(card.value), x + 12, y + 34, { width: 130 });
   });
 
-  drawInfoTable(pdf, 200, [
+  drawInfoTable(pdf, 292, [
     ['Report Generated', `${formatIst(summaryData.generatedAt)} IST`],
     ['Source Data', summaryData.sourceFile],
+    ['Execution Scope', `${summaryData.enabled ?? summaryData.total} enabled of ${summaryData.totalRows ?? summaryData.total} total APIs`],
     ['Delivery Artifacts', 'Dashboard HTML, JSON summary, downloadable PDF'],
     ['Navigation', 'Use the View Details links in the matrix to jump to evidence pages'],
   ]);
@@ -253,6 +269,57 @@ function drawAppendix(pdf, resultsData) {
     y = drawEvidenceSection(pdf, y, 'Request Payload', stringifyValue(result.testCase.body, 900));
     y = drawEvidenceSection(pdf, y, 'Response Preview / Body', stringifyValue(result.responseBody, 1200));
     drawEvidenceSection(pdf, y, 'Failure Reason / Notes', stringifyValue(result.failureReason || 'No failure recorded', 500));
+  });
+}
+
+function drawBlockedMatrix(pdf, blockedData) {
+  if (!blockedData.length) {
+    return;
+  }
+
+  pdf.addPage();
+  drawSectionTitle(pdf, 'Blocked Rows', 'Rows present in the sheet but not executed in this run');
+
+  const columns = [
+    { label: '#', width: 24 },
+    { label: 'Test Case', width: 170 },
+    { label: 'Method', width: 46 },
+    { label: 'Status', width: 52 },
+    { label: 'Reason', width: 211 },
+  ];
+
+  let y = 104;
+  drawMatrixHeader(pdf, y, columns);
+  y += 24;
+
+  blockedData.forEach((result, index) => {
+    const rowHeight = 52;
+
+    if (y + rowHeight > PAGE_BOTTOM) {
+      pdf.addPage();
+      drawSectionTitle(pdf, 'Blocked Rows', 'Continued');
+      y = 104;
+      drawMatrixHeader(pdf, y, columns);
+      y += 24;
+    }
+
+    const fillColor = index % 2 === 0 ? COLORS.panel : COLORS.panelAlt;
+    pdf
+      .rect(PAGE_MARGIN, y, CONTENT_WIDTH, rowHeight)
+      .fillAndStroke(fillColor, COLORS.border);
+
+    let x = PAGE_MARGIN + 8;
+    drawMatrixCell(pdf, x, y + 8, columns[0].width, String(index + 1), { bold: true });
+    x += columns[0].width;
+    drawMatrixCell(pdf, x, y + 8, columns[1].width, truncate(result.testCase.name, 48), { bold: true });
+    x += columns[1].width;
+    drawMatrixCell(pdf, x, y + 8, columns[2].width, result.testCase.method, { bold: true, color: COLORS.brand });
+    x += columns[2].width;
+    drawMatrixCell(pdf, x, y + 8, columns[3].width, 'Blocked', { bold: true, color: COLORS.fail });
+    x += columns[3].width;
+    drawMatrixCell(pdf, x, y + 8, columns[4].width, truncate(result.reason, 150));
+
+    y += rowHeight;
   });
 }
 

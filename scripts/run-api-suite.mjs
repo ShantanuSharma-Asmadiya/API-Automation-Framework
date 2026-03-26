@@ -2,9 +2,11 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 
-const playwrightBinary = process.platform === 'win32'
-  ? path.resolve('node_modules/.bin/playwright.cmd')
-  : path.resolve('node_modules/.bin/playwright');
+const playwrightCli = path.resolve('node_modules/playwright/cli.js');
+const rawResultsDir = path.resolve('api-test-results/raw');
+const dashboardDir = path.resolve('api-test-results/dashboard');
+const requestedDataFile = process.argv[2];
+const resolvedDataFile = requestedDataFile ? path.resolve(requestedDataFile) : undefined;
 
 const playwrightArgs = [
   'test',
@@ -13,33 +15,47 @@ const playwrightArgs = [
   '--workers=1',
 ];
 
-const testRun = process.platform === 'win32'
-  ? spawnSync('cmd.exe', ['/c', playwrightBinary, ...playwrightArgs], {
-    stdio: 'inherit',
-    shell: false,
-  })
-  : spawnSync(playwrightBinary, playwrightArgs, {
-    stdio: 'inherit',
-    shell: false,
-  });
+removeDirectoryIfPresent(rawResultsDir);
+removeDirectoryIfPresent(dashboardDir);
+
+const testRun = spawnSync(process.execPath, [playwrightCli, ...playwrightArgs], {
+  stdio: 'inherit',
+  shell: false,
+  env: {
+    ...process.env,
+    ...(resolvedDataFile ? { API_TEST_DATA_FILE: resolvedDataFile } : {}),
+  },
+});
+
+const shouldOpenReport = process.env.OPEN_API_DASHBOARD !== 'false';
+
+if (testRun.error) {
+  console.error(testRun.error);
+}
+
+const summaryPath = path.join(dashboardDir, 'summary.json');
+const pdfPath = path.join(dashboardDir, 'report.pdf');
+
+if (!fs.existsSync(summaryPath)) {
+  process.exit(testRun.status ?? 1);
+}
 
 const pdfExport = spawnSync(process.execPath, [path.resolve('scripts/export-api-dashboard-pdf.mjs')], {
   stdio: 'inherit',
   shell: false,
 });
 
-const shouldOpenReport = process.env.OPEN_API_DASHBOARD !== 'false';
-
 if (pdfExport.status !== 0) {
   process.exit(pdfExport.status ?? 1);
 }
 
-if (shouldOpenReport) {
-  openDashboard();
+if (!waitForFile(pdfPath, 5000)) {
+  console.error(`Expected PDF report was not created at ${pdfPath}`);
+  process.exit(1);
 }
 
-if (testRun.error) {
-  console.error(testRun.error);
+if (shouldOpenReport) {
+  openDashboard();
 }
 
 process.exit(testRun.status ?? 1);
@@ -93,4 +109,22 @@ function isDashboardServerRunning(pidFile) {
   } catch {
     return false;
   }
+}
+
+function removeDirectoryIfPresent(targetDirectory) {
+  if (fs.existsSync(targetDirectory)) {
+    fs.rmSync(targetDirectory, { recursive: true, force: true });
+  }
+}
+
+function waitForFile(targetPath, timeoutMs) {
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMs) {
+    if (fs.existsSync(targetPath)) {
+      return true;
+    }
+  }
+
+  return false;
 }

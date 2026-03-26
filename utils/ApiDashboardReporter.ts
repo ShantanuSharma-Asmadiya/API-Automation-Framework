@@ -13,13 +13,22 @@ export interface ApiExecutionResult {
   runAt: string;
 }
 
+export interface BlockedApiTestCase {
+  testCase: ApiTestCase;
+  reason: string;
+}
+
 export interface ApiDashboardSummary {
   generatedAt: string;
   sourceFile: string;
   total: number;
+  totalRows: number;
+  enabled: number;
+  blocked: number;
   passed: number;
   failed: number;
   results: ApiExecutionResult[];
+  blockedResults: BlockedApiTestCase[];
 }
 
 export function writeApiDashboard(summary: ApiDashboardSummary, outputDirectory: string): string {
@@ -35,8 +44,10 @@ export function writeApiDashboard(summary: ApiDashboardSummary, outputDirectory:
 }
 
 function buildDashboardHtml(summary: ApiDashboardSummary): string {
-  const passRate = summary.total === 0 ? 0 : Math.round((summary.passed / summary.total) * 100);
+  const totalApiCount = summary.totalRows === 0 ? summary.total : summary.totalRows;
+  const passRate = totalApiCount === 0 ? 0 : Math.round((summary.passed / totalApiCount) * 100);
   const rows = summary.results.map((result) => renderResultRow(result)).join('\n');
+  const blockedRows = summary.blockedResults.map((result) => renderBlockedRow(result)).join('\n');
   const generatedAtIst = formatIst(summary.generatedAt);
 
   return `<!DOCTYPE html>
@@ -242,8 +253,16 @@ function buildDashboardHtml(summary: ApiDashboardSummary): string {
 
     <section class="stats">
       <article class="card">
-        <div class="stat-label">Total Tests</div>
-        <div class="stat-value">${summary.total}</div>
+        <div class="stat-label">Total APIs</div>
+        <div class="stat-value">${summary.totalRows}</div>
+      </article>
+      <article class="card">
+        <div class="stat-label">Enabled APIs</div>
+        <div class="stat-value">${summary.enabled}</div>
+      </article>
+      <article class="card">
+        <div class="stat-label">Blocked APIs</div>
+        <div class="stat-value">${summary.blocked}</div>
       </article>
       <article class="card">
         <div class="stat-label">Passed</div>
@@ -263,9 +282,10 @@ function buildDashboardHtml(summary: ApiDashboardSummary): string {
     <div class="card">
       <div class="meta">Generated: ${escapeHtml(generatedAtIst)} (IST)</div>
       <div class="meta">Data Source: ${escapeHtml(summary.sourceFile)}</div>
+      <div class="meta">Execution Scope: ${summary.enabled} enabled of ${summary.totalRows} total APIs</div>
     </div>
 
-    <h2 class="section-title">Result Breakdown</h2>
+    <h2 class="section-title">Executed Results</h2>
     <div class="results">
       ${summary.results.length === 0 ? '<div class="empty">No API tests were executed.</div>' : `
       <table>
@@ -286,9 +306,42 @@ function buildDashboardHtml(summary: ApiDashboardSummary): string {
         </tbody>
       </table>`}
     </div>
+
+    <h2 class="section-title">Blocked APIs</h2>
+    <div class="results">
+      ${summary.blockedResults.length === 0 ? '<div class="empty">No blocked rows. Every row was eligible for execution.</div>' : `
+      <table>
+        <thead>
+          <tr>
+            <th>Test</th>
+            <th>Status</th>
+            <th>Request</th>
+            <th>Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${blockedRows}
+        </tbody>
+      </table>`}
+    </div>
   </div>
 </body>
 </html>`;
+}
+
+function renderBlockedRow(result: BlockedApiTestCase): string {
+  return `<tr>
+    <td>
+      <strong>${escapeHtml(result.testCase.name)}</strong>
+      <div class="meta">Row ${result.testCase.sourceRowNumber}${result.testCase.tags.length ? ` | Tags: ${escapeHtml(result.testCase.tags.join(', '))}` : ''}</div>
+    </td>
+    <td><span class="badge fail">Blocked</span></td>
+    <td>
+      <strong>${escapeHtml(result.testCase.method)}</strong>
+      <div class="meta">${escapeHtml(result.testCase.url)}</div>
+    </td>
+    <td>${escapeHtml(result.reason)}</td>
+  </tr>`;
 }
 
 function renderResultRow(result: ApiExecutionResult): string {
